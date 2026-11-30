@@ -164,7 +164,7 @@ const ref = userRepo.newDocRef();                      // /users/<generated-id>
 
 #### `toStoredModel(data, documentReference)`
 
-Builds the model as it reads back after `data` (the `data` half of `toFirestoreDocument(model)`) is written to `documentReference`, without reading it: the repository's transformer converts it the way `findById` converts a stored document, with the reference's `id` and path as `_rawPath`. A custom transformer passed to `@Repository` stays in effect. Firestore's own conversions don't apply, so a `Date` stays the `Date` written (a read returns a `Timestamp`) and `FieldValue` sentinels stay unresolved. `EntityRepository.saveInTransaction` uses it to return the saved entity, since a transaction can't read after it writes.
+Builds the model as it reads back after `data` (the `data` half of `toFirestoreDocument(model)`) is written to `documentReference`, without reading it: the repository's transformer converts it the way `findById` converts a stored document, with the reference's `id` and path as `_rawPath`. A custom transformer passed to `@Repository` stays in effect. The result equals what `findById` returns after the write, except for the values Firestore converts on write, listed under [`saveInTransaction`](#findbyidintransactiontransaction-id-parentids--saveintransactiontransaction-value-parentids). `EntityRepository.saveInTransaction` uses it to return the saved entity, since a transaction can't read after it writes.
 
 ```ts
 const { data } = userRepo.toFirestoreDocument(model);
@@ -186,7 +186,17 @@ Entity-level reads and writes on a `Transaction` obtained from `TransactionProvi
 - `findByIdInTransaction` reads the document through the transaction, so Firestore retries the transaction if the document changes before commit. Returns `null` when the document is missing or rejected by `modelCustomFilter`.
 - `saveInTransaction` stages a full overwrite of the entity's document; it is persisted only when the transaction commits. It returns the entity as stored, like `save`. If the entity has no id, a new auto-id document is created and the returned entity carries the generated id.
 
-A transaction can't read after it writes, so `saveInTransaction` returns the data it wrote, converted the way a read converts it, without Firestore's own conversions: a `Date` comes back as the `Date` written (`save` and later reads return a Firestore `Timestamp`), and `FieldValue` sentinels (`serverTimestamp()`, `arrayUnion()`, …) come back unresolved. For models holding only strings, numbers, booleans, `null`, arrays and plain objects, the result equals what `findById` returns after the transaction commits. The entity is returned when the write is staged: if the transaction fails nothing was saved, and when Firestore retries the callback only the value from the attempt that commits counts.
+A transaction can't read after it writes, so `saveInTransaction` returns the data it wrote, converted the way a read converts it (with `ModelRepository.toStoredModel`). The result equals what `findById` returns after the transaction commits, except for values Firestore converts on write:
+
+| Written value | Returned by `saveInTransaction` | Returned by `save` and later reads |
+|---------------|---------------------------------|-------------------------------------|
+| `Date` (at any depth, including in nested objects and arrays) | the `Date` written | a Firestore `Timestamp` |
+| `Uint8Array` | the `Uint8Array` written | a `Buffer` with the same bytes |
+| `FieldValue` sentinel (`serverTimestamp()`, `increment()`, `arrayUnion()`, …) | the sentinel, unresolved | the resolved value |
+
+Values Firestore stores as given (strings, numbers, booleans, `null`, arrays, plain objects, `Timestamp`, `GeoPoint`, `DocumentReference`, `Buffer`) come back equal. Values Firestore rejects (`undefined` without `ignoreUndefinedProperties`, class instances) make `saveInTransaction` throw before anything is staged. With `ignoreUndefinedProperties` on, a field set to `undefined` is left out of the document but kept, as `undefined`, in the returned entity's model. Your `ModelTransformer` sees the model as listed here, so one that converts `Timestamp` to `Date` in `fromModel` returns equal entities either way.
+
+The entity is returned when the write is staged: if the transaction fails nothing was saved, and when Firestore retries the callback only the value from the attempt that commits counts.
 
 All reads must precede writes within the transaction (standard Firestore rule). Both methods take trailing `parentIds` for nested collections, like `findById` and `save`.
 

@@ -36,8 +36,9 @@ export abstract class ModelRepository<
   /**
    * The model as it reads back after `data` (from {@link toFirestoreDocument}) is written to `documentReference`,
    * built without a read: the repository's transformer converts it the way {@link findById} converts a stored
-   * document, with the reference's id and path. Firestore's own conversions don't apply: a `Date` stays the `Date`
-   * written (a read returns a `Timestamp`) and `FieldValue` sentinels stay unresolved.
+   * document, with the reference's id and path. It equals what {@link findById} returns after the write, except
+   * for values Firestore converts on write: a `Date` (at any depth) and a `Uint8Array` stay as written, where a
+   * read returns a `Timestamp` and a `Buffer`, and `FieldValue` sentinels stay unresolved.
    */
   toStoredModel(data: ModelDataOnly<T>, documentReference: DocumentReference): T {
     return this.getTransformer().fromFirestoreToObject(data, {

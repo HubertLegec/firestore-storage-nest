@@ -59,11 +59,17 @@ export abstract class EntityRepository<E, M extends BaseModel> {
    *
    * Returns the entity as stored, like {@link save}, including the generated id when `value` has none.
    * A transaction can't read after it writes, so this is the written data converted the way a read
-   * converts it, without Firestore's own conversions: a `Date` comes back as the `Date` written (a read
-   * returns a `Timestamp`) and `FieldValue` sentinels come back unresolved. For models holding only
-   * strings, numbers, booleans, `null`, arrays and plain objects it equals what {@link findById} returns
-   * after the commit. It is returned when the write is staged: if the transaction fails nothing was saved,
-   * and when Firestore retries the callback only the value from the attempt that commits counts.
+   * converts it (see {@link ModelRepository.toStoredModel}). It equals what {@link findById} returns after
+   * the commit, except for values Firestore converts on write:
+   * - a `Date`, at any depth, comes back as written; a read returns a `Timestamp`;
+   * - a `Uint8Array` comes back as written; a read returns a `Buffer` with the same bytes;
+   * - `FieldValue` sentinels (`serverTimestamp()`, `increment()`, ...) come back unresolved.
+   *
+   * Values Firestore stores as given (`Timestamp`, `GeoPoint`, `DocumentReference`, `Buffer`) come back equal.
+   * Values Firestore rejects (`undefined` without `ignoreUndefinedProperties`, class instances) make this throw
+   * before anything is staged. The entity is returned when the write is staged: if the transaction fails
+   * nothing was saved, and when Firestore retries the callback only the value from the attempt that commits
+   * counts.
    */
   saveInTransaction(transaction: Transaction, value: E, ...parentIds: Id[]): E {
     const { id, data } = this.modelRepository.toFirestoreDocument(this.modelTransformer.toModel(value));
