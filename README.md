@@ -175,6 +175,17 @@ const ref = userRepo.docRef({ userId: "abc" });        // /users/abc
 const ref = userRepo.newDocRef();                      // /users/<generated-id>
 ```
 
+#### `toStoredModel(data, documentReference)`
+
+Builds the model as it reads back after `data` (the `data` half of `toFirestoreDocument(model)`) is written to `documentReference`, without reading it: the repository's transformer converts it the way `findById` converts a stored document, with the reference's `id` and path as `_rawPath`. A custom transformer passed to `@Repository` stays in effect. Firestore's own conversions don't apply, so a `Date` stays the `Date` written (a read returns a `Timestamp`) and `FieldValue` sentinels stay unresolved. `EntityRepository.saveInTransaction` uses it to return the saved entity, since a transaction can't read after it writes.
+
+```ts
+const { data } = userRepo.toFirestoreDocument(model);
+const ref = userRepo.docRef({ userId: "abc" });
+transaction.set(ref, data);
+const stored = userRepo.toStoredModel(data, ref);     // { ...data, id: "abc", _rawPath: "users/abc" }
+```
+
 ### EntityRepository
 
 `EntityRepository<E, M>` is the abstract base for entity repositories. It maps between a domain entity `E` and a Firestore model `M` via a `ModelTransformer`, and delegates all storage to an inner `ModelRepository`.
@@ -186,17 +197,19 @@ Key methods: `save`, `saveInTransaction`, `bulkSave`, `bulkSaveAll`, `delete`, `
 Entity-level reads and writes on a `Transaction` obtained from `TransactionProvider.withTransaction`.
 
 - `findByIdInTransaction` reads the document through the transaction, so Firestore retries the transaction if the document changes before commit. Returns `null` when the document is missing or rejected by `modelCustomFilter`.
-- `saveInTransaction` stages a full overwrite of the entity's document; it is persisted only when the transaction commits. If the entity has no id, a new auto-id document is created (the id is not surfaced — pre-generate it with `generateId()` when you need it).
+- `saveInTransaction` stages a full overwrite of the entity's document; it is persisted only when the transaction commits. It returns the entity as stored, like `save`. If the entity has no id, a new auto-id document is created and the returned entity carries the generated id.
+
+A transaction can't read after it writes, so `saveInTransaction` returns the data it wrote, converted the way a read converts it, without Firestore's own conversions: a `Date` comes back as the `Date` written (`save` and later reads return a Firestore `Timestamp`), and `FieldValue` sentinels (`serverTimestamp()`, `arrayUnion()`, …) come back unresolved. For models holding only strings, numbers, booleans, `null`, arrays and plain objects, the result equals what `findById` returns after the transaction commits. The entity is returned when the write is staged: if the transaction fails nothing was saved, and when Firestore retries the callback only the value from the attempt that commits counts.
 
 All reads must precede writes within the transaction (standard Firestore rule). Both methods take trailing `parentIds` for nested collections, like `findById` and `save`.
 
 ```ts
-await transactionProvider.withTransaction(async (transaction) => {
+const paidOrder = await transactionProvider.withTransaction(async (transaction) => {
   const order = await orderRepository.findByIdInTransaction(transaction, orderId);
   if (!order) {
     throw new Error(`Order ${orderId} not found`);
   }
-  orderRepository.saveInTransaction(transaction, order.markPaid());
+  return orderRepository.saveInTransaction(transaction, order.markPaid());
 });
 ```
 
@@ -260,8 +273,8 @@ Things to know:
 | `TestFirestoreClearService` | Service to clear collections in tests |
 | `createMemoryFirestore()` | Returns an in-memory Firestore instance |
 | `TransactionProvider` | Service for orchestrating transactions with `withTransaction<T>(work)` |
-| `ModelRepository<M, Path>` | Base repository with `withBatch`, `docRef`, `newDocRef` |
-| `EntityRepository<E, M>` | Abstract entity repository with full CRUD (`save`, `delete`, `findById`, `list`, etc.) and transactional `findByIdInTransaction` / `saveInTransaction` |
+| `ModelRepository<M, Path>` | Base repository with `withBatch`, `docRef`, `newDocRef`, `toStoredModel` |
+| `EntityRepository<E, M>` | Abstract entity repository with full CRUD (`save`, `delete`, `findById`, `list`, etc.) and transactional `findByIdInTransaction` / `saveInTransaction` (returns the saved entity) |
 | `SoftDeletableEntityRepository<E, M>` | `EntityRepository` whose deletes set `deleted: true` instead of removing documents; filtered reads hide deleted documents, `…IncludingDeleted` reads return them, and `hardDelete` / `bulkHardDelete` / `bulkHardDeleteAll` remove documents for good |
 | `SoftDeletableModel` | Model interface with the optional `deleted?: boolean` flag used by `SoftDeletableEntityRepository` |
 | `ModelTransformer<E, M>` | Interface for entity ↔ model conversion |

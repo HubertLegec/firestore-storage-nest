@@ -1,6 +1,6 @@
 import type { DocumentReference, WriteBatch } from "@google-cloud/firestore";
 import { BaseRepository } from "firestore-storage";
-import type { BaseModel, CollectionIds, CollectionPath, DocumentIds } from "firestore-storage-core";
+import type { BaseModel, CollectionIds, CollectionPath, DocumentIds, ModelDataOnly } from "firestore-storage-core";
 
 /**
  * Drop-in replacement for upstream `firestore-storage`'s `BaseRepository`. Adds batch and document
@@ -31,5 +31,18 @@ export abstract class ModelRepository<
   /** Returns a {@link DocumentReference} with a freshly generated id under the given collection. */
   newDocRef(ids: CollectionIds<Path>): DocumentReference {
     return this.firestore.collection(this.getCollectionPath(ids)).doc();
+  }
+
+  /**
+   * The model as it reads back after `data` (from {@link toFirestoreDocument}) is written to `documentReference`,
+   * built without a read: the repository's transformer converts it the way {@link findById} converts a stored
+   * document, with the reference's id and path. Firestore's own conversions don't apply: a `Date` stays the `Date`
+   * written (a read returns a `Timestamp`) and `FieldValue` sentinels stay unresolved.
+   */
+  toStoredModel(data: ModelDataOnly<T>, documentReference: DocumentReference): T {
+    return this.getTransformer().fromFirestoreToObject(data, {
+      id: documentReference.id,
+      rawPath: documentReference.path,
+    });
   }
 }

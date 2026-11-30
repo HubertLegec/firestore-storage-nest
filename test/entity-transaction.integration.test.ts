@@ -1,9 +1,14 @@
-import type { Firestore } from "@google-cloud/firestore";
+import { type Firestore, Timestamp } from "@google-cloud/firestore";
 import { Test } from "@nestjs/testing";
 import { FIRESTORE, TestFirestoreClearService, TransactionProvider, withMemoryStorage } from "../src";
 import type { Post, User } from "./fixtures/entities";
 import type { UserModel } from "./fixtures/models";
-import { PostEntityRepository, UserEntityRepository } from "./fixtures/repositories";
+import {
+  PostEntityRepository,
+  PostModelRepository,
+  UserEntityRepository,
+  UserModelRepository,
+} from "./fixtures/repositories";
 import { getTestFirestore } from "./helpers/firestore";
 
 /** Hides users whose name starts with "deleted:" to exercise `modelCustomFilter`. */
@@ -17,6 +22,8 @@ describe("EntityRepository transaction helpers", () => {
   let userRepository: UserEntityRepository;
   let activeUserRepository: ActiveUserEntityRepository;
   let postRepository: PostEntityRepository;
+  let userModelRepository: UserModelRepository;
+  let postModelRepository: PostModelRepository;
   let transactionProvider: TransactionProvider;
   let clearService: TestFirestoreClearService;
   let testUserId: string;
@@ -34,6 +41,8 @@ describe("EntityRepository transaction helpers", () => {
     userRepository = new UserEntityRepository(firestore);
     activeUserRepository = new ActiveUserEntityRepository(firestore);
     postRepository = new PostEntityRepository(firestore);
+    userModelRepository = new UserModelRepository(firestore);
+    postModelRepository = new PostModelRepository(firestore);
     transactionProvider = new TransactionProvider(firestore);
     clearService = module.get(TestFirestoreClearService);
   });
@@ -90,18 +99,43 @@ describe("EntityRepository transaction helpers", () => {
   });
 
   describe("saveInTransaction", () => {
-    it("writes the entity when the transaction commits", async () => {
-      const newUserId = userRepository.generateId();
+    it("writes the entity when the transaction commits and returns it as stored", async () => {
+      const user: User = { id: userRepository.generateId(), name: "Carol", email: "carol@example.com" };
 
-      await transactionProvider.withTransaction(async (transaction) => {
-        userRepository.saveInTransaction(transaction, { id: newUserId, name: "Carol", email: "carol@example.com" });
+      const returned = await transactionProvider.withTransaction(async (transaction) =>
+        userRepository.saveInTransaction(transaction, user),
+      );
+
+      const found = await userRepository.findById(user.id);
+      expect(found).toEqual(user);
+      expect(returned).toEqual(found);
+      expect(returned).toEqual(await userRepository.save(user));
+    });
+
+    it("returns the generated id when the value has no id", async () => {
+      // An empty id is how an entity without an id reaches the transformer; the write creates an auto-id document.
+      const returned = await transactionProvider.withTransaction(async (transaction) =>
+        userRepository.saveInTransaction(transaction, { id: "", name: "Dave", email: "dave@example.com" }),
+      );
+
+      expect(returned.id).not.toBe("");
+      expect(await userRepository.findById(returned.id)).toEqual(returned);
+    });
+
+    it("overwrites an existing document without merging", async () => {
+      await userModelRepository.withBatch((batch) => {
+        batch.set(userModelRepository.docRef({ userId: testUserId }), {
+          name: "Alice",
+          email: "alice@example.com",
+          nickname: "Al",
+        });
       });
 
-      expect(await userRepository.findById(newUserId)).toEqual({
-        id: newUserId,
-        name: "Carol",
-        email: "carol@example.com",
-      });
+      await transactionProvider.withTransaction(async (transaction) =>
+        userRepository.saveInTransaction(transaction, { id: testUserId, name: "Alice", email: "alice@example.com" }),
+      );
+
+      expect(await userModelRepository.findById({ userId: testUserId })).not.toHaveProperty("nickname");
     });
 
     it("overwrites an entity read in the same transaction", async () => {
@@ -186,11 +220,27 @@ describe("EntityRepository transaction helpers", () => {
         publishedAt: new Date("2026-02-01T00:00:00.000Z"),
       };
 
-      await transactionProvider.withTransaction(async (transaction) => {
-        postRepository.saveInTransaction(transaction, post, testUserId);
-      });
+      const returned = await transactionProvider.withTransaction(async (transaction) =>
+        postRepository.saveInTransaction(transaction, post, testUserId),
+      );
 
-      expect(await postRepository.findById(post.id, testUserId)).toEqual(post);
+      const found = await postRepository.findById(post.id, testUserId);
+      expect(found).toEqual(post);
+      expect(returned).toEqual(found);
+    });
+
+    it("returns the Date it wrote while the stored document holds a Timestamp", async () => {
+      const publishedAt = new Date("2026-03-01T00:00:00.000Z");
+      const post: Post = { id: postRepository.generateId(), title: "Dated", body: "Body", publishedAt };
+
+      const returned = await transactionProvider.withTransaction(async (transaction) =>
+        postRepository.saveInTransaction(transaction, post, testUserId),
+      );
+
+      expect(returned.publishedAt).toEqual(publishedAt);
+      const stored = await postModelRepository.findById({ userId: testUserId, postId: post.id });
+      expect(stored?.publishedAt).toBeInstanceOf(Timestamp);
+      expect(stored?.publishedAt).toEqual(Timestamp.fromDate(publishedAt));
     });
 
     it("discards the write when the transaction rolls back", async () => {

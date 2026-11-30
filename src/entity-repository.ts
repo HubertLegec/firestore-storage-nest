@@ -56,11 +56,20 @@ export abstract class EntityRepository<E, M extends BaseModel> {
    * Stage a write of `value` on the given transaction; it is persisted when the transaction commits.
    * Overwrites any existing document with the same id. Firestore requires all transaction reads to
    * precede writes, so call this after any {@link findByIdInTransaction} calls.
-   * Auto-generated document ids are not surfaced — pre-generate ids via {@link generateId} when needed.
+   *
+   * Returns the entity as stored, like {@link save}, including the generated id when `value` has none.
+   * A transaction can't read after it writes, so this is the written data converted the way a read
+   * converts it, without Firestore's own conversions: a `Date` comes back as the `Date` written (a read
+   * returns a `Timestamp`) and `FieldValue` sentinels come back unresolved. For models holding only
+   * strings, numbers, booleans, `null`, arrays and plain objects it equals what {@link findById} returns
+   * after the commit. It is returned when the write is staged: if the transaction fails nothing was saved,
+   * and when Firestore retries the callback only the value from the attempt that commits counts.
    */
-  saveInTransaction(transaction: Transaction, value: E, ...parentIds: Id[]): void {
+  saveInTransaction(transaction: Transaction, value: E, ...parentIds: Id[]): E {
     const { id, data } = this.modelRepository.toFirestoreDocument(this.modelTransformer.toModel(value));
-    transaction.set(this.documentReference(id, parentIds), data);
+    const documentReference = this.documentReference(id, parentIds);
+    transaction.set(documentReference, data);
+    return this.modelTransformer.fromModel(this.modelRepository.toStoredModel(data, documentReference));
   }
 
   /**

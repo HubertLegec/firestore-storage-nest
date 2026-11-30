@@ -1,11 +1,33 @@
+import { type Firestore, Timestamp } from "@google-cloud/firestore";
 import { Test } from "@nestjs/testing";
-import { TestFirestoreClearService, withMemoryStorage, FIRESTORE } from "../src";
-import { UsersCollection } from "./fixtures/paths";
-import { UserModelRepository } from "./fixtures/repositories";
+import {
+  DEFAULT_DOCUMENT_TRANSFORMER,
+  type IDocumentTransformer,
+  type ModelDataOnly,
+  type ModelMeta,
+  Repository,
+} from "firestore-storage-core";
+import { TestFirestoreClearService, withMemoryStorage, FIRESTORE, ModelRepository } from "../src";
+import type { UserModel } from "./fixtures/models";
+import { PostsCollection, UsersCollection } from "./fixtures/paths";
+import { PostModelRepository, UserModelRepository } from "./fixtures/repositories";
 import { getTestFirestore } from "./helpers/firestore";
+
+/** Default write conversion; reads `email` lower-cased, so its read conversion differs from the default one. */
+const lowerCaseEmailTransformer: IDocumentTransformer<UserModel> = {
+  ...(DEFAULT_DOCUMENT_TRANSFORMER as IDocumentTransformer<UserModel>),
+  fromFirestoreToObject(data: ModelDataOnly<UserModel>, meta: ModelMeta<true>): UserModel {
+    return { ...data, email: data.email.toLowerCase(), id: meta.id, _rawPath: meta.rawPath };
+  },
+};
+
+@Repository({ path: UsersCollection, transformer: lowerCaseEmailTransformer })
+class LowerCaseEmailUserModelRepository extends ModelRepository<UserModel, typeof UsersCollection> {}
 
 describe("ModelRepository helpers", () => {
   let userModelRepository: UserModelRepository;
+  let postModelRepository: PostModelRepository;
+  let lowerCaseEmailUserModelRepository: LowerCaseEmailUserModelRepository;
   let clearService: TestFirestoreClearService;
 
   beforeAll(async () => {
@@ -17,8 +39,10 @@ describe("ModelRepository helpers", () => {
       ],
     }).compile();
 
-    const firestore = module.get(FIRESTORE);
+    const firestore = module.get<Firestore>(FIRESTORE);
     userModelRepository = new UserModelRepository(firestore);
+    postModelRepository = new PostModelRepository(firestore);
+    lowerCaseEmailUserModelRepository = new LowerCaseEmailUserModelRepository(firestore);
     clearService = module.get(TestFirestoreClearService);
   });
 
@@ -77,6 +101,56 @@ describe("ModelRepository helpers", () => {
       const second = userModelRepository.newDocRef();
       expect(first.id).not.toBe(second.id);
       expect(first.path.startsWith(`${UsersCollection.collectionName}/`)).toBe(true);
+    });
+  });
+
+  describe("toStoredModel", () => {
+    afterEach(async () => {
+      await clearService.clear(`users/author/${PostsCollection.collectionName}`);
+    });
+
+    it.each([
+      ["the default transformer", () => userModelRepository],
+      ["a custom transformer", () => lowerCaseEmailUserModelRepository],
+    ])("builds the model findById returns after the write, with %s", async (_name, repository) => {
+      const userId = repository().generateId();
+      const documentReference = repository().docRef({ userId });
+      const data: ModelDataOnly<UserModel> = { name: "Stored", email: "Stored@Example.com" };
+
+      await repository().withBatch((batch) => {
+        batch.set(documentReference, data);
+      });
+
+      expect(repository().toStoredModel(data, documentReference)).toEqual(await repository().findById({ userId }));
+    });
+
+    it("carries the id and path of the document reference", () => {
+      const documentReference = postModelRepository.newDocRef({ userId: "author" });
+
+      const stored = postModelRepository.toStoredModel(
+        { title: "Nested", body: "Body", publishedAt: new Date("2026-04-01T00:00:00.000Z") },
+        documentReference,
+      );
+
+      expect(stored.id).toBe(documentReference.id);
+      expect(stored._rawPath).toBe(`users/author/${PostsCollection.collectionName}/${documentReference.id}`);
+    });
+
+    it("keeps a written Date, where findById returns a Timestamp", async () => {
+      const publishedAt = new Date("2026-04-01T00:00:00.000Z");
+      const documentReference = postModelRepository.docRef({
+        userId: "author",
+        postId: postModelRepository.generateId(),
+      });
+      const data = { title: "Dated", body: "Body", publishedAt };
+
+      await postModelRepository.withBatch((batch) => {
+        batch.set(documentReference, data);
+      });
+
+      expect(postModelRepository.toStoredModel(data, documentReference).publishedAt).toBe(publishedAt);
+      const found = await postModelRepository.findById({ userId: "author", postId: documentReference.id });
+      expect(found?.publishedAt).toEqual(Timestamp.fromDate(publishedAt));
     });
   });
 });
