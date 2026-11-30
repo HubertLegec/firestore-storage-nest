@@ -140,7 +140,7 @@ All reads must precede writes within the callback (standard Firestore rule). The
 
 ### ModelRepository
 
-Extend `ModelRepository<M, Path>` instead of upstream's `BaseRepository` to get batch, transaction, and document reference helpers without exposing the underlying `Firestore` instance.
+Extend `ModelRepository<M, Path>` instead of upstream's `BaseRepository` to get batch and document reference helpers without exposing the underlying `Firestore` instance. For transactions, use [`TransactionProvider`](#transactionprovider).
 
 #### `withBatch(work)`
 
@@ -150,19 +150,6 @@ Opens a `WriteBatch`, executes `work(batch)`, and commits on success. The batch 
 await userRepo.withBatch((batch) => {
   batch.set(userRepo.docRef({ userId: "u1" }), { name: "Alice", email: "alice@example.com" });
   batch.set(userRepo.docRef({ userId: "u2" }), { name: "Bob",   email: "bob@example.com" });
-});
-```
-
-#### `withTransaction<T>(work)`
-
-Runs `work(transaction)` inside a Firestore transaction and returns whatever the callback resolves with. All reads must precede writes within the callback (standard Firestore rule). Rolls back automatically if the callback throws.
-
-```ts
-const result = await userRepo.withTransaction(async (transaction) => {
-  const snap = await transaction.get(userRepo.docRef({ userId: "u1" }));
-  const newBalance = (snap.data()?.balance ?? 0) + 100;
-  transaction.update(userRepo.docRef({ userId: "u1" }), { balance: newBalance });
-  return newBalance;
 });
 ```
 
