@@ -98,7 +98,7 @@ FirestoreStorageNestModule.withMemoryStorage({
 
 To confirm compatibility with real Firestore, run the same test suite against the [Firestore emulator](https://firebase.google.com/docs/emulator_suite/connect_firestore):
 
-1. Start the emulator: `firebase emulators:start --only firestore` (default port 8080).
+1. Start the emulator: `firebase emulators:start --only firestore` (default port 8080). firebase-tools 16 and later need Java 25 or newer.
 2. Run tests with the emulator: `FIRESTORE_EMULATOR_HOST=localhost:8080 pnpm test` (or `npm run test:emulator` if you add that script).
 
 The package’s integration tests use a helper that switches to the emulator when `FIRESTORE_EMULATOR_HOST` is set, so the same tests run with in-memory Firestore by default and with the emulator when that env var is set.
