@@ -1,10 +1,11 @@
 /**
  * NestJS module for Firestore (firestore-storage v7 compatible).
  * Production: forRootAsync, FIRESTORE. Testing: withMemoryStorage, TestFirestoreClearService, createMemoryFirestore.
- * Repository helpers: EntityRepository, SoftDeletableEntityRepository, path-ids, ModelTransformer.
+ * Repository helpers: EntityRepository, SoftDeletableEntityRepository, path-ids, ModelTransformer, isValidDocumentId.
  */
 export { FIRESTORE, type FirestoreStorageModuleAsyncOptions } from "./core";
 export { EntityRepository, type BulkDeleteItem, type BulkSaveItem, type Id } from "./entity-repository";
+export { isValidDocumentId } from "./document-id";
 export { createMemoryFirestore } from "./firestore-memory";
 export { ModelRepository } from "./model-repository";
 export type { ModelDataWithOptionalId, ModelTransformer } from "./model-transformer";

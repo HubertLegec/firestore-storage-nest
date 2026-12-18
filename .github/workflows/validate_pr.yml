@@ -25,11 +25,12 @@ jobs:
         with:
           version: 10
 
+      # firebase-tools 16+ refuses to start the emulator on Java before 25.
       - name: Setup Java (Firestore emulator)
         uses: actions/setup-java@v5
         with:
           distribution: "temurin"
-          java-version: "21"
+          java-version: "25"
 
       - name: Get pnpm store directory
         id: pnpm-cache
