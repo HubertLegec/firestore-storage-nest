@@ -1,6 +1,7 @@
 import type { DocumentReference, DocumentSnapshot, Transaction, WriteBatch } from "@google-cloud/firestore";
 import { Query } from "firestore-storage";
 import type { BaseModel, CollectionPath, ModelQuery } from "firestore-storage-core";
+import { isValidDocumentId } from "./document-id";
 import { ModelRepository } from "./model-repository";
 import type { ModelTransformer } from "./model-transformer";
 
@@ -124,6 +125,10 @@ export abstract class EntityRepository<E, M extends BaseModel> {
     });
   }
 
+  /**
+   * Returns `null` when the document is missing, rejected by {@link modelCustomFilter}, or when `id` or a parent id
+   * is not a valid Firestore document id (see {@link isValidDocumentId}): no such document can exist.
+   */
   async findById(id: Id, ...parentIds: Id[]): Promise<E | null> {
     const model = await this.findModelById(id, parentIds);
     if (!model || !this.modelCustomFilter(model)) {
@@ -134,10 +139,13 @@ export abstract class EntityRepository<E, M extends BaseModel> {
 
   /**
    * Read an entity as part of the given transaction, so the transaction fails over (retries) if the
-   * document changes before commit. Returns `null` when the document is missing or rejected by
-   * {@link modelCustomFilter}.
+   * document changes before commit. Returns `null` when the document is missing, rejected by
+   * {@link modelCustomFilter}, or when `id` or a parent id is not a valid Firestore document id.
    */
   async findByIdInTransaction(transaction: Transaction, id: Id, ...parentIds: Id[]): Promise<E | null> {
+    if (!this.areValidDocumentIds([...parentIds, id])) {
+      return null;
+    }
     const snapshot = await transaction.get(this.documentReferenceById(id, parentIds));
     if (!snapshot.exists) {
       return null;
@@ -149,6 +157,7 @@ export abstract class EntityRepository<E, M extends BaseModel> {
     return this.modelTransformer.fromModel(model);
   }
 
+  /** Missing documents, and ids that are not valid Firestore document ids, are left out. */
   async findAllById(ids: Id[], ...parentIds: Id[]): Promise<E[]> {
     const models = await this.findAllModelsById(ids, parentIds);
     return this.toEntities(models.filter((model) => this.modelCustomFilter(model)));
@@ -178,20 +187,29 @@ export abstract class EntityRepository<E, M extends BaseModel> {
     return true;
   }
 
-  /** Read the model with `id` under the given parents, unfiltered. `null` when the document is missing. */
-  protected findModelById(id: Id, parentIds: Id[]): Promise<M | null> {
-    return this.modelRepository.findById(this.pathToDocumentIds(this.getPath(), [...parentIds, id]));
+  /**
+   * Read the model with `id` under the given parents, unfiltered. `null` when the document is missing or an id
+   * is not a valid Firestore document id, without a read.
+   */
+  protected async findModelById(id: Id, parentIds: Id[]): Promise<M | null> {
+    const ids = [...parentIds, id];
+    if (!this.areValidDocumentIds(ids)) {
+      return null;
+    }
+    return await this.modelRepository.findById(this.pathToDocumentIds(this.getPath(), ids));
   }
 
   /**
-   * Read the models with the given ids under the given parents, unfiltered. Missing documents are left out.
-   * Empty `ids` resolves to `[]` without a read.
+   * Read the models with the given ids under the given parents, unfiltered. Missing documents, and ids that are
+   * not valid Firestore document ids, are left out. Resolves to `[]` without a read when no id is valid or a
+   * parent id is invalid.
    */
   protected async findAllModelsById(ids: Id[], parentIds: Id[]): Promise<M[]> {
-    if (ids.length === 0) {
+    const validIds = ids.filter(isValidDocumentId);
+    if (validIds.length === 0 || !this.areValidDocumentIds(parentIds)) {
       return [];
     }
-    const models = await this.modelRepository.findAll(ids, this.pathToCollectionIds(this.getPath(), parentIds));
+    const models = await this.modelRepository.findAll(validIds, this.pathToCollectionIds(this.getPath(), parentIds));
     return models.filter((model): model is M => model !== null);
   }
 
@@ -234,6 +252,10 @@ export abstract class EntityRepository<E, M extends BaseModel> {
       return this.documentReferenceById(id, parentIds);
     }
     return this.modelRepository.newDocRef(this.pathToCollectionIds(this.getPath(), parentIds));
+  }
+
+  private areValidDocumentIds(ids: Id[]): boolean {
+    return ids.every(isValidDocumentId);
   }
 
   /** Reference to the document with `id` under the given parents, whether or not it exists. */

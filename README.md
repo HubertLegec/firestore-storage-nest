@@ -179,6 +179,29 @@ const stored = userRepo.toStoredModel(data, ref);     // { ...data, id: "abc", _
 
 Key methods: `save`, `saveInTransaction`, `bulkSave`, `bulkSaveAll`, `delete`, `bulkDelete`, `bulkDeleteAll`, `findById`, `findByIdInTransaction`, `findAllById`, `list`, `listAll`, `query`, `generateId`.
 
+#### Reads by an invalid document id
+
+`findById`, `findByIdInTransaction` and `findAllById` (and `SoftDeletableEntityRepository`'s `findByIdIncludingDeleted` / `findAllByIdIncludingDeleted`) treat an id that Firestore can't hold as a missing document. `findById` returns `null`, and `findAllById` leaves the id out and still returns the documents with valid ids, without reading anything for the invalid one. The same applies when a parent id is invalid. Firestore itself rejects such a read with an `INVALID_ARGUMENT` error, and an id containing `/` would be joined into the document path and read a different document. That matters when the id comes from a request, such as a route parameter:
+
+```ts
+// GET /packages/__proto__ or /packages/a%2Fb%2Fc: null, so the controller answers 404 instead of 500.
+const pkg = await packageRepository.findById(request.params.packageId);
+```
+
+Writes and deletes are unchanged: saving an entity under an invalid id still throws.
+
+#### `isValidDocumentId(id)`
+
+Returns whether Firestore accepts `id` as a document id: not empty, at most 1,500 bytes in UTF-8, without a `/`, not `.` or `..`, and not of the form `__…__` with at least one character between the underscore pairs (Firestore reserves those; `____` is valid, `_____` is not). Use it to validate an id before you build a path or a `DocumentReference` yourself:
+
+```ts
+import { isValidDocumentId } from "@hubert.legec/firestore-storage-nest";
+
+if (!isValidDocumentId(packageId)) {
+  throw new NotFoundException(`Package ${packageId} not found`);
+}
+```
+
 #### `findByIdInTransaction(transaction, id, ...parentIds)` / `saveInTransaction(transaction, value, ...parentIds)`
 
 Entity-level reads and writes on a `Transaction` obtained from `TransactionProvider.withTransaction`.
@@ -276,6 +299,7 @@ Things to know:
 | `SoftDeletableModel` | Model interface with the optional `deleted?: boolean` flag used by `SoftDeletableEntityRepository` |
 | `ModelTransformer<E, M>` | Interface for entity ↔ model conversion |
 | `Id` | Type alias for entity id (`string`) |
+| `isValidDocumentId(id)` | Whether Firestore accepts `id` as a document id; by-id reads treat an invalid id as a missing document |
 
 ## Development
 
